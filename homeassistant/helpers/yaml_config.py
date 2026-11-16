@@ -41,9 +41,7 @@ class ConfigFileStore:
         async with self._mutation_lock:
             return await self._async_load(empty_factory)
 
-    async def async_update[
-        _T: (dict[str, dict[str, Any]], list[dict[str, Any]])
-    ](
+    async def async_update[_T: (dict[str, dict[str, Any]], list[dict[str, Any]])](
         self,
         empty_factory: Callable[[], _T],
         mutate: Callable[[_T], bool],
