@@ -1,7 +1,7 @@
 """Test Automation config panel."""
 
-from http import HTTPStatus
 import asyncio
+from http import HTTPStatus
 import json
 from typing import Any
 from unittest.mock import patch
