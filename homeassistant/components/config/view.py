@@ -233,4 +233,3 @@ class EditIdBasedConfigView(BaseEditConfigView[list[dict[str, Any]]]):
             idx for idx, val in enumerate(data) if val.get(CONF_ID) == config_key
         )
         data.pop(index)
-
