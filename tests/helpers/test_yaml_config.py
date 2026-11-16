@@ -54,13 +54,19 @@ async def test_config_file_store_serializes_concurrent_writes(hass: HomeAssistan
 async def test_config_file_store_rejected_mutation(hass: HomeAssistant) -> None:
     """Rejecting a mutation does not persist any in-memory changes."""
     store = async_get_config_file_store(hass, hass.config.path("test_reject_yaml.yaml"))
-    assert await store.async_update(list, _append("original"))
+    commits: list[str] = []
+    assert await store.async_update(
+        list, _append("original"), on_commit=lambda: commits.append("original")
+    )
 
     def reject(data: list[dict[str, str]]) -> bool:
         data.append({"id": "unwanted"})
         return False
 
-    assert not await store.async_update(list, reject)
+    assert not await store.async_update(
+        list, reject, on_commit=lambda: commits.append("rejected")
+    )
+    assert commits == ["original"]
     assert await store.async_read(list) == [{"id": "original"}]
 
 
@@ -73,10 +79,17 @@ async def test_config_file_store_exception_does_not_write(hass: HomeAssistant) -
         data.append({"id": "unwanted"})
         raise ValueError("conflict")
 
+    commits: list[str] = []
     with pytest.raises(ValueError, match="conflict"):
-        await store.async_update(list, fail)
+        await store.async_update(
+            list, fail, on_commit=lambda: commits.append("failed")
+        )
 
-    assert await store.async_update(list, _append("next"))
+    assert not commits
+    assert await store.async_update(
+        list, _append("next"), on_commit=lambda: commits.append("next")
+    )
+    assert commits == ["next"]
     assert await store.async_read(list) == [{"id": "original"}, {"id": "next"}]
 
 
@@ -88,6 +101,7 @@ async def test_config_file_store_waits_for_write_after_cancellation(
     started = Event()
     allow_write = Event()
     original_write = yaml_config._write
+    commits: list[str] = []
 
     def delayed_write(path: str, data: dict | list) -> None:
         started.set()
@@ -96,14 +110,22 @@ async def test_config_file_store_waits_for_write_after_cancellation(
         original_write(path, data)
 
     with patch.object(yaml_config, "_write", side_effect=delayed_write):
-        first = asyncio.create_task(store.async_update(list, _append("first")))
+        first = asyncio.create_task(
+            store.async_update(
+                list, _append("first"), on_commit=lambda: commits.append("first")
+            )
+        )
         try:
             assert await hass.async_add_executor_job(started.wait, 5)
             first.cancel()
             await asyncio.sleep(0)
             assert not first.done()
 
-            second = asyncio.create_task(store.async_update(list, _append("second")))
+            second = asyncio.create_task(
+                store.async_update(
+                    list, _append("second"), on_commit=lambda: commits.append("second")
+                )
+            )
             await asyncio.sleep(0)
             assert not second.done()
 
@@ -114,4 +136,5 @@ async def test_config_file_store_waits_for_write_after_cancellation(
         finally:
             allow_write.set()
 
+    assert commits == ["first", "second"]
     assert await store.async_read(list) == [{"id": "first"}, {"id": "second"}]
