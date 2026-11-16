@@ -121,32 +121,36 @@ class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]
             self._write_value(hass, current, config_key, data)
             return True
 
+        def on_commit() -> None:
+            if self.post_write_hook is not None:
+                hass.async_create_task(
+                    self.post_write_hook(ACTION_CREATE_UPDATE, config_key)
+                )
+
         store = async_get_config_file_store(hass, hass.config.path(self.path))
-        await store.async_update(self._empty_config, mutate)
-
-        if self.post_write_hook is not None:
-            hass.async_create_task(
-                self.post_write_hook(ACTION_CREATE_UPDATE, config_key)
-            )
-
+        await store.async_update(self._empty_config, mutate, on_commit=on_commit)
         return self.json({"result": "ok"})
 
     @require_admin
     async def delete(self, request: web.Request, config_key: str) -> web.Response:
         """Remove an entry."""
         hass = request.app[KEY_HASS]
+
         def mutate(current: _DataT) -> bool:
             if self._get_value(hass, current, config_key) is None:
                 return False
             self._delete_value(hass, current, config_key)
             return True
 
-        store = async_get_config_file_store(hass, hass.config.path(self.path))
-        if not await store.async_update(self._empty_config, mutate):
-            return self.json_message("Resource not found", HTTPStatus.BAD_REQUEST)
+        def on_commit() -> None:
+            if self.post_write_hook is not None:
+                hass.async_create_task(self.post_write_hook(ACTION_DELETE, config_key))
 
-        if self.post_write_hook is not None:
-            hass.async_create_task(self.post_write_hook(ACTION_DELETE, config_key))
+        store = async_get_config_file_store(hass, hass.config.path(self.path))
+        if not await store.async_update(
+            self._empty_config, mutate, on_commit=on_commit
+        ):
+            return self.json_message("Resource not found", HTTPStatus.BAD_REQUEST)
 
         return self.json({"result": "ok"})
 
