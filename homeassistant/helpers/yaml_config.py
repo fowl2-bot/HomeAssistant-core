@@ -50,13 +50,22 @@ class ConfigFileStore:
 
         The callback runs on the Home Assistant event loop. Return False to
         skip the write (for example, when the entry does not exist). Exceptions
-        also abort without writing. Authorization is the caller's responsibility.
+        also abort without writing. Cancellation during the write waits for
+        the executor to finish before releasing the lock. Authorization is the
+        caller's responsibility.
         """
         async with self._mutation_lock:
             current = await self._async_load(empty_factory)
             if not mutate(current):
                 return False
-            await self._hass.async_add_executor_job(_write, self._path, current)
+            write = self._hass.async_add_executor_job(_write, self._path, current)
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                # Cancellation of an HTTP request must not unlock this file
+                # while its executor write is still in progress.
+                await write
+                raise
             return True
 
 
