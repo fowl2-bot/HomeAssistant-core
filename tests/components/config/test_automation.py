@@ -1,6 +1,7 @@
 """Test Automation config panel."""
 
 from http import HTTPStatus
+import asyncio
 import json
 from typing import Any
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from homeassistant.components.config import DOMAIN, automation
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.yaml_config import async_get_config_file_store
 from homeassistant.setup import async_setup_component
 from homeassistant.util import yaml as yaml_util
 
@@ -413,3 +415,64 @@ async def test_api_calls_require_admin(
     # Delete
     resp = await client.delete("/api/config/automation/config/sun")
     assert resp.status == HTTPStatus.UNAUTHORIZED
+
+
+@pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.usefixtures("setup_automation")
+async def test_http_editor_and_in_process_client_share_transaction(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """HTTP editor and another in-process writer share one file transaction."""
+    with patch.object(config, "SECTIONS", [automation]):
+        assert await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+    hass_config_store["automations.yaml"] = [{"id": "moon"}]
+    store = async_get_config_file_store(hass, hass.config.path("automations.yaml"))
+
+    entered = asyncio.Event()
+    continue_read = asyncio.Event()
+    original_load = store._async_load
+
+    async def blocked_load(empty_factory):
+        entered.set()
+        await continue_read.wait()
+        return await original_load(empty_factory)
+
+    def append_native(items: list[dict[str, Any]]) -> bool:
+        items.append({"id": "native"})
+        return True
+
+    with patch.object(store, "_async_load", side_effect=blocked_load):
+        native = asyncio.create_task(store.async_update(list, append_native))
+        try:
+            await entered.wait()
+            http_post = asyncio.create_task(
+                client.post(
+                    "/api/config/automation/config/moon",
+                    data=json.dumps({"triggers": [], "actions": [], "conditions": []}),
+                )
+            )
+            http_get = asyncio.create_task(
+                client.get("/api/config/automation/config/moon")
+            )
+            await asyncio.sleep(0)
+            assert not http_post.done()
+            assert not http_get.done()
+        finally:
+            continue_read.set()
+
+        assert await native
+        response = await http_post
+        assert response.status == HTTPStatus.OK
+        response = await http_get
+        assert response.status == HTTPStatus.OK
+        assert await response.json() == {"id": "moon", "triggers": [], "conditions": [], "actions": []}
+
+    await hass.async_block_till_done()
+    assert hass_config_store["automations.yaml"] == [
+        {"id": "moon", "triggers": [], "conditions": [], "actions": []},
+        {"id": "native"},
+    ]
