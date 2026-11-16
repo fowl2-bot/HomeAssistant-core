@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -40,10 +41,10 @@ def test_config_file_store_requires_absolute_path(hass: HomeAssistant) -> None:
 
 
 async def test_config_file_store_serializes_concurrent_writes(
-    hass: HomeAssistant,
+    hass: HomeAssistant, tmp_path: Path
 ) -> None:
     """Concurrent read-modify-write callers cannot discard each other's edits."""
-    store = async_get_config_file_store(hass, hass.config.path("test_shared_yaml.yaml"))
+    store = async_get_config_file_store(hass, str(tmp_path / "test_shared_yaml.yaml"))
 
     results = await asyncio.gather(
         *(store.async_update(list, _append(str(i))) for i in range(10))
@@ -54,9 +55,11 @@ async def test_config_file_store_serializes_concurrent_writes(
     assert sorted(row["id"] for row in data) == [str(i) for i in range(10)]
 
 
-async def test_config_file_store_rejected_mutation(hass: HomeAssistant) -> None:
+async def test_config_file_store_rejected_mutation(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
     """Rejecting a mutation does not persist any in-memory changes."""
-    store = async_get_config_file_store(hass, hass.config.path("test_reject_yaml.yaml"))
+    store = async_get_config_file_store(hass, str(tmp_path / "test_reject_yaml.yaml"))
     commits: list[str] = []
     assert await store.async_update(
         list, _append("original"), on_commit=lambda: commits.append("original")
@@ -73,9 +76,11 @@ async def test_config_file_store_rejected_mutation(hass: HomeAssistant) -> None:
     assert await store.async_read(list) == [{"id": "original"}]
 
 
-async def test_config_file_store_exception_does_not_write(hass: HomeAssistant) -> None:
+async def test_config_file_store_exception_does_not_write(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
     """Exceptions leave the file unchanged and release the mutation lock."""
-    store = async_get_config_file_store(hass, hass.config.path("test_error_yaml.yaml"))
+    store = async_get_config_file_store(hass, str(tmp_path / "test_error_yaml.yaml"))
     assert await store.async_update(list, _append("original"))
 
     def fail(data: list[dict[str, str]]) -> bool:
@@ -95,10 +100,10 @@ async def test_config_file_store_exception_does_not_write(hass: HomeAssistant) -
 
 
 async def test_config_file_store_failed_write_does_not_notify(
-    hass: HomeAssistant,
+    hass: HomeAssistant, tmp_path: Path
 ) -> None:
     """Do not report a commit when writing to disk fails."""
-    store = async_get_config_file_store(hass, hass.config.path("test_failed_yaml.yaml"))
+    store = async_get_config_file_store(hass, str(tmp_path / "test_failed_yaml.yaml"))
     commits: list[str] = []
     with (
         patch.object(yaml_config, "_write", side_effect=OSError("disk full")),
@@ -118,10 +123,10 @@ async def test_config_file_store_failed_write_does_not_notify(
 
 
 async def test_config_file_store_waits_for_write_after_cancellation(
-    hass: HomeAssistant,
+    hass: HomeAssistant, tmp_path: Path
 ) -> None:
     """Cancellation must not release the lock or skip a completed write's hook."""
-    store = async_get_config_file_store(hass, hass.config.path("test_cancel_yaml.yaml"))
+    store = async_get_config_file_store(hass, str(tmp_path / "test_cancel_yaml.yaml"))
     write_started = asyncio.Event()
     release_write = asyncio.Event()
     commits: list[str] = []
