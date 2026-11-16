@@ -78,7 +78,7 @@ class ConfigFileStore:
                 on_commit()
 
             if cancelled:
-                raise asyncio.CancelledError()
+                raise asyncio.CancelledError
             return True
 
 
