@@ -469,7 +469,12 @@ async def test_http_editor_and_in_process_client_share_transaction(
         assert response.status == HTTPStatus.OK
         response = await http_get
         assert response.status == HTTPStatus.OK
-        assert await response.json() == {"id": "moon", "triggers": [], "conditions": [], "actions": []}
+        # GET and POST can execute in either order once the native writer
+        # releases the file lock. Both must return complete YAML records.
+        assert await response.json() in (
+            {"id": "moon"},
+            {"id": "moon", "triggers": [], "conditions": [], "actions": []},
+        )
 
     await hass.async_block_till_done()
     assert hass_config_store["automations.yaml"] == [
