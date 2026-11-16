@@ -29,7 +29,9 @@ async def test_config_file_store_shared_per_path(hass: HomeAssistant) -> None:
 
     assert async_get_config_file_store(hass, path) is store
     assert async_get_config_file_store(hass, f"{path}/../automations.yaml") is store
-    assert async_get_config_file_store(hass, hass.config.path("scripts.yaml")) is not store
+    assert (
+        async_get_config_file_store(hass, hass.config.path("scripts.yaml")) is not store
+    )
 
 
 def test_config_file_store_requires_absolute_path(hass: HomeAssistant) -> None:
@@ -38,7 +40,9 @@ def test_config_file_store_requires_absolute_path(hass: HomeAssistant) -> None:
         async_get_config_file_store(hass, "automations.yaml")
 
 
-async def test_config_file_store_serializes_concurrent_writes(hass: HomeAssistant) -> None:
+async def test_config_file_store_serializes_concurrent_writes(
+    hass: HomeAssistant,
+) -> None:
     """Concurrent read-modify-write callers cannot discard each other's edits."""
     store = async_get_config_file_store(hass, hass.config.path("test_shared_yaml.yaml"))
 
