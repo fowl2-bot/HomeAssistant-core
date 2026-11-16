@@ -97,6 +97,27 @@ async def test_config_file_store_exception_does_not_write(hass: HomeAssistant) -
     assert await store.async_read(list) == [{"id": "original"}, {"id": "next"}]
 
 
+async def test_config_file_store_failed_write_does_not_notify(
+    hass: HomeAssistant,
+) -> None:
+    """Do not report a commit when writing to disk fails."""
+    store = async_get_config_file_store(hass, hass.config.path("test_failed_yaml.yaml"))
+    commits: list[str] = []
+    with patch.object(yaml_config, "_write", side_effect=OSError("disk full")):
+        with pytest.raises(OSError, match="disk full"):
+            await store.async_update(
+                list, _append("failed"), on_commit=lambda: commits.append("failed")
+            )
+
+    assert not commits
+    assert await store.async_read(list) == []
+    assert await store.async_update(
+        list, _append("working"), on_commit=lambda: commits.append("working")
+    )
+    assert commits == ["working"]
+    assert await store.async_read(list) == [{"id": "working"}]
+
+
 async def test_config_file_store_waits_for_write_after_cancellation(
     hass: HomeAssistant,
 ) -> None:
