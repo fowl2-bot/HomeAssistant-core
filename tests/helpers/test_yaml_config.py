@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Callable
-from threading import Event
 from unittest.mock import patch
 
 import pytest
@@ -121,27 +120,33 @@ async def test_config_file_store_failed_write_does_not_notify(
 async def test_config_file_store_waits_for_write_after_cancellation(
     hass: HomeAssistant,
 ) -> None:
-    """Cancelling a writer cannot unlock while its executor is writing."""
+    """Cancellation must not release the lock or skip a completed write's hook."""
     store = async_get_config_file_store(hass, hass.config.path("test_cancel_yaml.yaml"))
-    started = Event()
-    allow_write = Event()
-    original_write = yaml_config._write
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
     commits: list[str] = []
+    original_executor = hass.async_add_executor_job
 
-    def delayed_write(path: str, data: dict | list) -> None:
-        started.set()
-        if not allow_write.wait(timeout=10):
-            raise TimeoutError("Test write was not released")
-        original_write(path, data)
+    def controlled_executor(target, *args):
+        """Delay only the first YAML write, without blocking a worker thread."""
+        if target is yaml_config._write and not write_started.is_set():
 
-    with patch.object(yaml_config, "_write", side_effect=delayed_write):
+            async def delayed_write():
+                write_started.set()
+                await release_write.wait()
+                return await original_executor(target, *args)
+
+            return asyncio.create_task(delayed_write())
+        return original_executor(target, *args)
+
+    with patch.object(hass, "async_add_executor_job", side_effect=controlled_executor):
         first = asyncio.create_task(
             store.async_update(
                 list, _append("first"), on_commit=lambda: commits.append("first")
             )
         )
         try:
-            assert await hass.async_add_executor_job(started.wait, 5)
+            await asyncio.wait_for(write_started.wait(), timeout=5)
             first.cancel()
             await asyncio.sleep(0)
             assert not first.done()
@@ -154,12 +159,12 @@ async def test_config_file_store_waits_for_write_after_cancellation(
             await asyncio.sleep(0)
             assert not second.done()
 
-            allow_write.set()
+            release_write.set()
             with pytest.raises(asyncio.CancelledError):
-                await first
-            assert await second
+                await asyncio.wait_for(first, timeout=5)
+            assert await asyncio.wait_for(second, timeout=5)
         finally:
-            allow_write.set()
+            release_write.set()
 
     assert commits == ["first", "second"]
     assert await store.async_read(list) == [{"id": "first"}, {"id": "second"}]
