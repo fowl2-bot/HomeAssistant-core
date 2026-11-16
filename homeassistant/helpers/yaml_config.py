@@ -44,28 +44,41 @@ class ConfigFileStore:
     async def async_update[
         _T: (dict[str, dict[str, Any]], list[dict[str, Any]])
     ](
-        self, empty_factory: Callable[[], _T], mutate: Callable[[_T], bool]
+        self,
+        empty_factory: Callable[[], _T],
+        mutate: Callable[[_T], bool],
+        *,
+        on_commit: Callable[[], None] | None = None,
     ) -> bool:
         """Apply a synchronous mutation under the shared lock.
 
         The callback runs on the Home Assistant event loop. Return False to
-        skip the write (for example, when the entry does not exist). Exceptions
-        also abort without writing. Cancellation during the write waits for
-        the executor to finish before releasing the lock. Authorization is the
-        caller's responsibility.
+        skip the write; exceptions also abort without writing. The optional
+        on_commit callback runs after a successful write, even if the caller
+        was cancelled while the executor was writing. Callers are responsible
+        for authorization and may schedule a post-write reload via on_commit.
         """
         async with self._mutation_lock:
             current = await self._async_load(empty_factory)
             if not mutate(current):
                 return False
+
             write = self._hass.async_add_executor_job(_write, self._path, current)
-            try:
-                await asyncio.shield(write)
-            except asyncio.CancelledError:
-                # Cancellation of an HTTP request must not unlock this file
-                # while its executor write is still in progress.
-                await write
-                raise
+            cancelled = False
+            # A cancelled HTTP request must not release the lock while the
+            # executor is still writing, or skip its post-commit reload.
+            while not write.done():
+                try:
+                    await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    cancelled = True
+            write.result()
+
+            if on_commit is not None:
+                on_commit()
+
+            if cancelled:
+                raise asyncio.CancelledError
             return True
 
 
