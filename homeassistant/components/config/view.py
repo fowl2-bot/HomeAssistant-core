@@ -1,10 +1,8 @@
 """Component to configure Home Assistant via an API."""
 
-import asyncio
 from collections.abc import Callable, Coroutine
 from http import HTTPStatus
-import os
-from typing import Any, cast, override
+from typing import Any, override
 
 from aiohttp import web
 import probatio
@@ -13,9 +11,7 @@ from homeassistant.components.http import KEY_HASS, HomeAssistantView, require_a
 from homeassistant.const import CONF_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.util.file import write_utf8_file_atomic
-from homeassistant.util.yaml import dump, load_yaml
-from homeassistant.util.yaml.loader import JSON_TYPE
+from homeassistant.helpers.yaml_config import async_get_config_file_store
 
 from .const import ACTION_CREATE_UPDATE, ACTION_DELETE
 
@@ -48,7 +44,6 @@ class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]
         self.data_schema = data_schema
         self.post_write_hook = post_write_hook
         self.data_validator = data_validator
-        self.mutation_lock = asyncio.Lock()
         if (self.data_schema is None and self.data_validator is None) or (
             self.data_schema is not None and self.data_validator is not None
         ):
@@ -86,9 +81,8 @@ class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]
     async def get(self, request: web.Request, config_key: str) -> web.Response:
         """Fetch device specific config."""
         hass = request.app[KEY_HASS]
-        async with self.mutation_lock:
-            current = await self.read_config(hass)
-            value = self._get_value(hass, current, config_key)
+        current = await self.read_config(hass)
+        value = self._get_value(hass, current, config_key)
 
         if value is None:
             return self.json_message("Resource not found", HTTPStatus.NOT_FOUND)
@@ -123,13 +117,12 @@ class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]
                 f"Message malformed: {err}", HTTPStatus.BAD_REQUEST
             )
 
-        path = hass.config.path(self.path)
-
-        async with self.mutation_lock:
-            current = await self.read_config(hass)
+        def mutate(current: _DataT) -> bool:
             self._write_value(hass, current, config_key, data)
+            return True
 
-            await hass.async_add_executor_job(_write, path, current)
+        store = async_get_config_file_store(hass, hass.config.path(self.path))
+        await store.async_update(self._empty_config, mutate)
 
         if self.post_write_hook is not None:
             hass.async_create_task(
@@ -142,16 +135,15 @@ class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]
     async def delete(self, request: web.Request, config_key: str) -> web.Response:
         """Remove an entry."""
         hass = request.app[KEY_HASS]
-        async with self.mutation_lock:
-            current = await self.read_config(hass)
-            value = self._get_value(hass, current, config_key)
-            path = hass.config.path(self.path)
-
-            if value is None:
-                return self.json_message("Resource not found", HTTPStatus.BAD_REQUEST)
-
+        def mutate(current: _DataT) -> bool:
+            if self._get_value(hass, current, config_key) is None:
+                return False
             self._delete_value(hass, current, config_key)
-            await hass.async_add_executor_job(_write, path, current)
+            return True
+
+        store = async_get_config_file_store(hass, hass.config.path(self.path))
+        if not await store.async_update(self._empty_config, mutate):
+            return self.json_message("Resource not found", HTTPStatus.BAD_REQUEST)
 
         if self.post_write_hook is not None:
             hass.async_create_task(self.post_write_hook(ACTION_DELETE, config_key))
@@ -160,10 +152,8 @@ class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]
 
     async def read_config(self, hass: HomeAssistant) -> _DataT:
         """Read the config."""
-        current = await hass.async_add_executor_job(_read, hass.config.path(self.path))
-        if not current:
-            current = self._empty_config()
-        return cast(_DataT, current)
+        store = async_get_config_file_store(hass, hass.config.path(self.path))
+        return await store.async_read(self._empty_config)
 
 
 class EditKeyBasedConfigView(BaseEditConfigView[dict[str, dict[str, Any]]]):
@@ -240,18 +230,3 @@ class EditIdBasedConfigView(BaseEditConfigView[list[dict[str, Any]]]):
         )
         data.pop(index)
 
-
-def _read(path: str) -> JSON_TYPE | None:
-    """Read YAML helper."""
-    if not os.path.isfile(path):
-        return None
-
-    return load_yaml(path)
-
-
-def _write(path: str, data: dict | list) -> None:
-    """Write YAML helper."""
-    # Do it before opening file. If dump causes error it will now not
-    # truncate the file.
-    contents = dump(data)
-    write_utf8_file_atomic(path, contents)
