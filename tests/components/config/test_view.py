@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager, nullcontext as does_not_raise
 
 import pytest
 
-from homeassistant.components.config import view
+from homeassistant.components.config import editor
 from homeassistant.core import HomeAssistant
 
 
@@ -31,9 +31,8 @@ async def test_view_requires_data_schema_or_validator(
 ) -> None:
     """Test the view base class requires a schema or validator."""
     with expected_result:
-        view.BaseEditConfigView(
-            "test",
-            "test",
+        editor.IdBasedConfigEditor(
+            hass,
             "test",
             lambda x: "",
             data_schema=data_schema,
