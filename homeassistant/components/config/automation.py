@@ -11,7 +11,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import ACTION_DELETE
-from .view import EditIdBasedConfigView
+from .editor import IdBasedConfigEditor, async_register_config_editor
+from .view import BaseEditConfigView
 
 
 @callback
@@ -37,26 +38,24 @@ def async_setup(hass: HomeAssistant) -> bool:
 
         ent_reg.async_remove(entity_id)
 
-    hass.http.register_view(
-        EditAutomationConfigView(
-            AUTOMATION_DOMAIN,
-            "config",
-            AUTOMATION_CONFIG_PATH,
-            cv.string,
-            post_write_hook=hook,
-            data_validator=async_validate_config_item,
-        )
+    editor = AutomationConfigEditor(
+        hass,
+        AUTOMATION_CONFIG_PATH,
+        cv.string,
+        post_write_hook=hook,
+        data_validator=async_validate_config_item,
     )
+    async_register_config_editor(hass, AUTOMATION_DOMAIN, editor)
+    hass.http.register_view(BaseEditConfigView(AUTOMATION_DOMAIN, "config", editor))
     return True
 
 
-class EditAutomationConfigView(EditIdBasedConfigView):
+class AutomationConfigEditor(IdBasedConfigEditor):
     """Edit automation config."""
 
     @override
     def _write_value(
         self,
-        hass: HomeAssistant,
         data: list[dict[str, Any]],
         config_key: str,
         new_value: dict[str, Any],

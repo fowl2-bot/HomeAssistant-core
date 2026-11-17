@@ -13,7 +13,8 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, ca
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import ACTION_DELETE
-from .view import EditIdBasedConfigView
+from .editor import IdBasedConfigEditor, async_register_config_editor
+from .view import BaseEditConfigView
 
 PLATFORM_SCHEMA = SCENE_PLATFORM_SCHEMA
 
@@ -39,26 +40,24 @@ def async_setup(hass: HomeAssistant) -> bool:
 
         ent_reg.async_remove(entity_id)
 
-    hass.http.register_view(
-        EditSceneConfigView(
-            SCENE_DOMAIN,
-            "config",
-            SCENE_CONFIG_PATH,
-            cv.string,
-            data_schema=PLATFORM_SCHEMA,
-            post_write_hook=hook,
-        )
+    editor = SceneConfigEditor(
+        hass,
+        SCENE_CONFIG_PATH,
+        cv.string,
+        data_schema=PLATFORM_SCHEMA,
+        post_write_hook=hook,
     )
+    async_register_config_editor(hass, SCENE_DOMAIN, editor)
+    hass.http.register_view(BaseEditConfigView(SCENE_DOMAIN, "config", editor))
     return True
 
 
-class EditSceneConfigView(EditIdBasedConfigView):
+class SceneConfigEditor(IdBasedConfigEditor):
     """Edit scene config."""
 
     @override
     def _write_value(
         self,
-        hass: HomeAssistant,
         data: list[dict[str, Any]],
         config_key: str,
         new_value: dict[str, Any],
