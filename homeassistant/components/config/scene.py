@@ -45,7 +45,7 @@ def async_setup(hass: HomeAssistant) -> bool:
         SCENE_CONFIG_PATH,
         cv.string,
         data_schema=PLATFORM_SCHEMA,
-            post_write_hook=hook,
+        post_write_hook=hook,
     )
     async_register_config_editor(hass, SCENE_DOMAIN, editor)
     hass.http.register_view(BaseEditConfigView(SCENE_DOMAIN, "config", editor))

@@ -4,7 +4,7 @@ from http import HTTPStatus
 
 from aiohttp import web
 
-from homeassistant.components.http import KEY_HASS, HomeAssistantView, require_admin
+from homeassistant.components.http import HomeAssistantView, require_admin
 
 from .editor import BaseConfigEditor, InvalidConfigData, InvalidConfigKey
 

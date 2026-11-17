@@ -40,7 +40,7 @@ def async_setup(hass: HomeAssistant) -> bool:
         SCRIPT_CONFIG_PATH,
         cv.slug,
         post_write_hook=hook,
-            data_validator=async_validate_config_item,
+        data_validator=async_validate_config_item,
     )
     async_register_config_editor(hass, SCRIPT_DOMAIN, editor)
     hass.http.register_view(BaseEditConfigView(SCRIPT_DOMAIN, "config", editor))

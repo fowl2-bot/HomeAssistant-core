@@ -11,6 +11,10 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import config
 from homeassistant.components.config import DOMAIN, automation
+from homeassistant.components.config.editor import (
+    InvalidConfigData,
+    async_get_config_editor,
+)
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -430,6 +434,8 @@ async def test_http_editor_and_in_process_client_share_transaction(
 
     client = await hass_client()
     hass_config_store["automations.yaml"] = [{"id": "moon"}]
+    editor = async_get_config_editor(hass, "automation")
+    assert editor is not None
     store = async_get_config_file_store(hass, hass.config.path("automations.yaml"))
 
     entered = asyncio.Event()
@@ -441,12 +447,13 @@ async def test_http_editor_and_in_process_client_share_transaction(
         await continue_read.wait()
         return await original_load(empty_factory)
 
-    def append_native(items: list[dict[str, Any]]) -> bool:
-        items.append({"id": "native"})
-        return True
-
     with patch.object(store, "_async_load", side_effect=blocked_load):
-        native = asyncio.create_task(store.async_update(list, append_native))
+        native = asyncio.create_task(
+            editor.async_save(
+                "native",
+                {"alias": "Native", "triggers": [], "actions": [], "conditions": []},
+            )
+        )
         try:
             await entered.wait()
             http_post = asyncio.create_task(
@@ -479,5 +486,45 @@ async def test_http_editor_and_in_process_client_share_transaction(
     await hass.async_block_till_done()
     assert hass_config_store["automations.yaml"] == [
         {"id": "moon", "triggers": [], "conditions": [], "actions": []},
-        {"id": "native"},
+        {
+            "id": "native",
+            "alias": "Native",
+            "triggers": [],
+            "conditions": [],
+            "actions": [],
+        },
     ]
+
+
+@pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.usefixtures("setup_automation")
+async def test_in_process_config_editor_validates_and_reloads(
+    hass: HomeAssistant,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Non-HTTP callers reuse domain validation and post-write hooks."""
+    with patch.object(config, "SECTIONS", [automation]):
+        assert await async_setup_component(hass, DOMAIN, {})
+
+    hass_config_store["automations.yaml"] = []
+    editor = async_get_config_editor(hass, "automation")
+    assert editor is not None
+
+    with pytest.raises(InvalidConfigData, match="required key"):
+        await editor.async_save("native", {"action": []})
+    assert hass_config_store["automations.yaml"] == []
+
+    await editor.async_save("native", {"triggers": [], "actions": [], "conditions": []})
+    await hass.async_block_till_done()
+    assert await editor.async_get("native") == {
+        "id": "native",
+        "triggers": [],
+        "conditions": [],
+        "actions": [],
+    }
+    assert hass.states.async_entity_ids("automation") == ["automation.automation_1"]
+
+    assert await editor.async_delete("native")
+    await hass.async_block_till_done()
+    assert await editor.async_get("native") is None
+    assert not await editor.async_delete("native")

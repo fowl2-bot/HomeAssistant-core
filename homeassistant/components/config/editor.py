@@ -16,12 +16,7 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import ACTION_CREATE_UPDATE, ACTION_DELETE
 
-type _ConfigData = dict[str, dict[str, Any]] | list[dict[str, Any]]
 type _PostWriteHook = Callable[[str, str], Coroutine[Any, Any, None]]
-
-_EDITORS: HassKey[dict[str, "BaseConfigEditor[Any]"]] = HassKey(
-    "config_yaml_editors"
-)
 
 
 class InvalidConfigKey(HomeAssistantError):
@@ -51,7 +46,9 @@ class BaseConfigEditor[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]])
     ) -> None:
         """Initialize the editor."""
         if (data_schema is None) == (data_validator is None):
-            raise ValueError("Must specify exactly one of data_schema or data_validator")
+            raise ValueError(
+                "Must specify exactly one of data_schema or data_validator"
+            )
         self.hass = hass
         self.path = path
         self.key_schema = key_schema
@@ -157,9 +154,7 @@ class KeyBasedConfigEditor(BaseConfigEditor[dict[str, dict[str, Any]]]):
         data.setdefault(config_key, {}).update(new_value)
 
     @override
-    def _delete_value(
-        self, data: dict[str, dict[str, Any]], config_key: str
-    ) -> None:
+    def _delete_value(self, data: dict[str, dict[str, Any]], config_key: str) -> None:
         """Delete the entry."""
         del data[config_key]
 
@@ -196,6 +191,9 @@ class IdBasedConfigEditor(BaseConfigEditor[list[dict[str, Any]]]):
             idx for idx, value in enumerate(data) if value.get(CONF_ID) == config_key
         )
         data.pop(index)
+
+
+_EDITORS: HassKey[dict[str, BaseConfigEditor[Any]]] = HassKey("config_yaml_editors")
 
 
 @callback
